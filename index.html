@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Paper Plane Mountains</title>
+<meta name="claude:search" content="A Flappy Bird style game with a paper plane flying through pixel art seasons: summer, rain, windy, mist, winter and lava. Press up or tap to rise, dodge pillars and collect coins to pass through them.">
+<style>
+:root{--bg:#e8eef7;--ink:#1c2340;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121629;--ink:#e8eef7;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121629;--ink:#e8eef7;color-scheme:dark}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}
+canvas{width:min(96vw,60vh);aspect-ratio:2/3;image-rendering:pixelated;touch-action:none;border:3px solid var(--ink);border-radius:6px}
+p{margin:0;text-align:center}
+</style></head><body>
+<canvas id="c" width="240" height="360" tabindex="0" aria-label="Paper plane game"></canvas>
+<p>Hold ↑, Space or the screen to rise, release to glide down. Coins give a shield. P pauses.</p>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d');
+// sky top, sky bottom, far, mid, near, ground, pillar, pillar light
+const S=[
+{n:'Summer',c:['#2196f3','#b3ecff','#7986cb','#43a047','#1b7a3a','#7cb342','#8d5a3b','#c18a5c'],fx:''},
+{n:'Rain',c:['#263859','#6b7f99','#4a5a78','#2f4858','#1d3038','#2e5d4b','#455a64','#78909c'],fx:'rain'},
+{n:'Windy',c:['#ff8a65','#ffe0a3','#b5739d','#c8772e','#8d4a1f','#d99a2b','#6d4c41','#a1796a'],fx:'leaf'},
+{n:'Mist',c:['#90a4ae','#e0e7e9','#a7b8be','#7f969c','#5d757b','#78909c','#546e7a','#8ba3ad'],fx:'mist'},
+{n:'Winter',c:['#1a237e','#90caf9','#c5d5f0','#8fb0d8','#5c7fae','#f5faff','#4a8fc2','#b3e5fc'],fx:'snow'},
+{n:'Lava',c:['#1a0505','#a3230c','#5a1a14','#3a0f0c','#210807','#ff6d00','#2b1b1b','#ff5722'],fx:'ember'}];
+let y,v,t,dist,pipes,coins,ghost,scroll,state='ready',best=0,last=0,endAt=0,held=false,nextCoin,coinStep,angle,trail,boom,newBest;
+try{best=+localStorage.getItem('planeBest')||0}catch(e){}
+const rnd=n=>Math.random()*n;
+const dots=Array.from({length:60},()=>({x:rnd(240),y:rnd(340),r:rnd(1)}));
+function reset(){y=170;v=t=ghost=scroll=angle=0;dist=150;trail=[];boom=[];pipes=[];coins=[];nextCoin=250;coinStep=100}
+function flap(){
+ if(state==='over'){if(performance.now()-endAt<500)return;reset();state='ready';return}
+ state='play';held=true;v=Math.min(v,-80);
+}
+const release=()=>held=false;
+['keyup','pointerup','pointercancel','blur'].forEach(n=>addEventListener(n,release));
+addEventListener('keydown',e=>{if(e.code==='ArrowUp'||e.code==='Space'){e.preventDefault();if(!e.repeat)flap()}});
+c.addEventListener('pointerdown',e=>{e.preventDefault();c.focus();flap()});
+const pause=()=>{if(state==='play'){state='pause';held=false}};
+addEventListener('keydown',e=>{if(e.code==='KeyP')pause()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
+const box=(x,y,w,h,col)=>{g.fillStyle=col;g.fillRect(Math.round(x),Math.round(y),w,h)};
+function disc(x,y,r,col){g.fillStyle=col;for(let i=-r;i<=r;i+=2){const w=Math.round(Math.sqrt(r*r-i*i));g.fillRect(x-w,y+i,w*2,2)}}
+function range(off,base,amp,w,col,cap){
+ for(let x=0;x<240;x+=3){
+  const p=x+off,a=Math.abs((p%w)/w*2-1),b=Math.abs((p%(w*.37))/(w*.37)*2-1);
+  const top=Math.round((base-amp*(1-a)-amp*.2*(1-b))/3)*3;
+  box(x,top,3,360-top,col);
+  if(cap&&a<.3)box(x,top,3,Math.round((.3-a)*40),cap);
+ }
+}
+function scenery(s,n){
+ const C=s.c,sky=g.createLinearGradient(0,0,0,300);
+ sky.addColorStop(0,C[0]);sky.addColorStop(1,C[1]);box(0,0,240,360,sky);
+ g.globalAlpha=n==='Winter'||n==='Lava'?1:.45;
+ dots.forEach((d,i)=>{const x=(d.x-scroll*.02%240+240)%240,yy=d.y*.45,r=Math.sin(t*3+i)>.6?2:1;box(x-r,yy,r*2+1,1,'#fff');box(x,yy-r,1,r*2+1,'#fff')});
+ g.globalAlpha=1;
+ if(n==='Summer'||n==='Windy'){disc(190,70,28,'#fff3a055');disc(190,70,18,'#ffe135')}
+ if(n==='Winter'){disc(190,70,14,'#fffde7');dots.slice(0,30).forEach(d=>box(d.x,d.y*.4,1,1,'#fff'))}
+ const cloud=n==='Lava'?'#35181899':n==='Rain'?'#37474fcc':'#ffffffbb';
+ for(let i=0;i<4;i++){const x=300-(scroll*.08+i*85)%340,h=40+i*31%70;disc(Math.round(x),h,10,cloud);disc(Math.round(x)+13,h+3,13,cloud);disc(Math.round(x)+28,h+4,9,cloud)}
+ range(scroll*.12,260,120,170,C[2],n==='Lava'?'#ff7a00':n==='Rain'?'':'#ffffffcc');
+ range(scroll*.3,295,80,130,C[3],n==='Winter'?'#fff':'');
+ range(scroll*.55,330,45,95,C[4]);
+ if(n!=='Lava')for(let i=0;i<10;i++){
+  const x=260-(scroll*.8+i*29)%290,h=14+i*7%14;
+  for(let k=0;k<h;k+=3)box(x-k/3,340-h+k,2+k/3*2,3,C[4]);
+  if(n==='Winter')box(x-1,340-h,4,3,'#fff');
+ }
+ box(0,340,240,20,C[5]);
+ for(let x=-(scroll%16);x<240;x+=16)box(x,n==='Lava'?344+Math.sin(t*4+x)*3:340,8,3,n==='Lava'?'#ffd600':'#00000033');
+}
+function weather(n,dt){
+ for(const d of dots){
+  if(n==='rain'){d.y+=(300+d.r*120)*dt;d.x-=70*dt;box(d.x,d.y,1,7,'#cfe8ffaa')}
+  else if(n==='snow'){d.y+=(25+d.r*30)*dt;d.x+=Math.sin(t*2+d.r*9)*14*dt-15*dt;box(d.x,d.y,d.r>.6?3:2,d.r>.6?3:2,'#fff')}
+  else if(n==='leaf'&&d.r>.5){d.x-=(120+d.r*90)*dt;d.y+=Math.sin(t*5+d.r*20)*50*dt;box(d.x,d.y,4,3,d.r>.75?'#ffca28':'#e64a19')}
+  else if(n==='ember'){d.y-=(30+d.r*50)*dt;box(d.x,d.y,2,2,d.r>.5?'#ffd600':'#ff6d00')}
+  if(d.y>340)d.y=0;if(d.y<0)d.y=340;if(d.x<0)d.x+=240;if(d.x>240)d.x-=240;
+ }
+ if(n==='mist')for(let i=0;i<4;i++){const x=(i*90-t*18)%360;box((x+360)%360-120,90+i*65,130,26,'#ffffff44')}
+}
+function plane(){
+ if(ghost>0){disc(60,Math.round(y),13,ghost<1.2&&t*8%2<1?'#ffffff22':'#ffd60088')}
+ disc(60,Math.round(y),9,'#ffffff55');
+ g.save();g.translate(60,y);g.rotate(angle);g.scale(.85,.85);
+ const tri=(col,a,b,d,e)=>{g.fillStyle=col;g.beginPath();g.moveTo(13,0);g.lineTo(a,b);g.lineTo(d,e);g.fill()};
+ tri('#fff',-12,-9,-6,0);tri('#ff5252',-6,0,-10,7);
+ g.strokeStyle='#000';g.lineWidth=2;g.beginPath();g.moveTo(13,0);g.lineTo(-12,-9);g.lineTo(-6,0);g.lineTo(-10,7);g.closePath();g.stroke();
+ g.restore();
+}
+function text(s,yy,size,col){
+ g.font='bold '+size+'px monospace';g.textAlign='center';
+ g.fillStyle='#000';g.fillText(s,121,yy+1);g.fillStyle=col||'#fff';g.fillText(s,120,yy);
+}
+function crash(){
+ state='over';endAt=performance.now();newBest=dist>best;best=Math.max(best,Math.floor(dist));
+ boom=Array.from({length:24},()=>({x:60,y,vx:rnd(160)-80,vy:rnd(160)-100}));
+ try{localStorage.setItem('planeBest',best)}catch(e){}
+}
+function loop(now){
+ const dt=Math.min((now-last)/1000,.03)||0;last=now;t+=dt;
+ const lv=Math.floor((dist-150)/250),s=S[lv%S.length],speed=Math.min(112+dist*.12,240)*(ghost>0?1.35:1);
+ let inside=false;
+ if(state==='play'){
+  v+=((held?-185:175)-v)*Math.min(1,dt*7);
+  angle+=(Math.atan2(v,300)-angle)*Math.min(1,dt*9);
+  trail.push({x:51,y:y-Math.sin(angle)*9});if(trail.length>40)trail.shift();
+  for(const q of trail)q.x-=speed*dt;
+  y+=(v+(s.n==='Windy'?Math.sin(t*2)*18:0))*dt;dist+=speed*dt/8;scroll+=speed*dt;
+  const end=pipes[pipes.length-1];
+  if(!end||end.x<95+Math.min(20,dist*.008)){
+   const gap=Math.max(104-(dist-150)*.024,62),prev=end?end.base:110;
+   const reach=Math.min(50,8500/speed),base=Math.max(40,Math.min(300-gap,prev+rnd(reach*2)-reach));
+   const p={x:250,base,gap,move:dist<150?0:Math.max(3,12-Math.max(0,dist-600)*.02),ph:rnd(6)};
+   p.top=p.base;pipes.push(p);
+   if(dist+26>=nextCoin){coins.push({p,x:267,y:base+gap/2});coinStep=Math.min(coinStep+100,300);nextCoin+=coinStep}
+  }
+  for(const p of pipes){
+   p.x-=speed*dt;p.top=p.base+Math.sin(t*1.2+p.ph)*p.move;
+   if(p.x<68&&p.x+34>52&&(y-4<p.top||y+4>p.top+p.gap))inside=true;
+  }
+  for(const k of coins){k.x-=speed*dt;if(k.x>-20)k.y=k.p.top+k.p.gap/2;if(Math.hypot(k.x-60,k.y-y)<15){k.x=-99;ghost=5}}
+  // shield stays on until the plane is clear of the pillar
+  if(ghost>0){ghost-=dt;if(inside&&ghost<=0)ghost=.05}else if(inside)crash();
+  pipes=pipes.filter(p=>p.x>-45);coins=coins.filter(k=>k.x>-20);
+  if(y<6){y=6;v=0}
+  if(y>334)crash();
+ }
+ scenery(s,s.n);
+ for(const p of pipes){
+  g.globalAlpha=ghost>0?.55:1;
+  for(const [a,h] of [[0,p.top],[p.top+p.gap,340-p.top-p.gap]]){
+   box(p.x,a,34,h,s.c[6]);box(p.x+4,a,6,h,s.c[7]);box(p.x+27,a,7,h,'#00000044');
+   for(let k=12;k<h-4;k+=22)box(p.x+12,a+k,12,3,'#00000033');
+  }
+  for(const e of [p.top-8,p.top+p.gap]){box(p.x-4,e,42,8,s.c[6]);box(p.x-4,e,42,3,s.n==='Winter'?'#fff':s.c[7])}
+  g.globalAlpha=1;
+ }
+ for(const k of coins){
+  const w=Math.max(2,Math.abs(Math.cos(t*5))*7|0),x=Math.round(k.x),yy=Math.round(k.y);
+  box(x-w-1,yy-8,w*2+2,16,'#8d5a00');box(x-w,yy-7,w*2,14,'#ffd600');box(x-w/2,yy-4,Math.max(1,w/2|0),8,'#fff8b0');
+ }
+ weather(s.fx,dt);
+ const n=trail.length;
+ if(ghost>0){
+  [['#d50000',5],['#ff6d00',4],['#ffd600',3],['#fffde7',1]].forEach(([col,size],layer)=>{
+   for(let i=Math.max(0,n-30+layer*5);i<n;i++){const f=Math.max(0,(i-n+30)/30),q=trail[i],j=(1-f)*3;
+    disc(Math.round(q.x+rnd(2)-1),Math.round(q.y+Math.sin(t*30+i)*j),Math.max(1,Math.round(size*f+rnd(1))),col)}
+  });
+  for(let i=0;i<6;i++)box(50-rnd(55),y+rnd(12)-6,1,1,i%2?'#ffd600':'#ff6d00');
+ }else{
+  g.lineCap='round';
+  for(const [col,size] of [['#81d4fa',7],['#ffffff',3]])for(let i=1;i<n;i++){
+   g.globalAlpha=(i/n)**1.5*(size>3?.45:.95);g.strokeStyle=col;g.lineWidth=1+size*i/n;
+   g.beginPath();g.moveTo(trail[i-1].x,trail[i-1].y);g.lineTo(trail[i].x,trail[i].y);g.stroke();
+  }
+ }
+ g.globalAlpha=1;
+ if(state!=='over')plane();
+ for(const b of boom){b.x+=b.vx*dt;b.y+=b.vy*dt;b.vy+=220*dt;box(b.x,b.y,3,3,b.vx>0?'#fff':'#ff5252')}
+ if(state==='pause')text('Paused. Tap to fly',180,13);
+ text(Math.floor(dist)+' m',26,20);text(s.n+' · best '+Math.max(best,Math.floor(dist))+' m',43,11);
+ if(ghost>0)text('Shield '+Math.ceil(ghost)+'s',60,12,'#ffd600');
+ if(state==='ready'){box(30,100,180,62,'#000a');text('High score: '+best+' m',124,15,'#ffd600');text('Tap or press ↑',148,13)}
+ if(state==='over'){box(35,112,170,90,'#000a');text('Crashed!',140,24,'#ff8a80');text(newBest?'New high score!':'Best '+best+' m',165,14,newBest?'#ffd600':'#fff');text('Tap or ↑ to retry',188,11)}
+ requestAnimationFrame(loop);
+}
+reset();requestAnimationFrame(loop);
+</script></body></html>
